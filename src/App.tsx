@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 
 type Destination = {
@@ -52,6 +52,59 @@ type DayPeriod = "all" | "morning" | "afternoon";
 
 const seasonalParticles = Array.from({ length: 24 }, (_, index) => index);
 const christmasLightBulbs = Array.from({ length: 18 }, (_, index) => index);
+
+type WallpaperPreset = {
+  id: string;
+  label: string;
+  src: string;
+};
+
+const wallpaperPresets: WallpaperPreset[] = [
+  { id: "xp2000", label: "Anos 2000 (XP)", src: "/images/seasons/xp2000.jpg" },
+  { id: "christmas", label: "Natal (Lareira)", src: "/images/seasons/christmas.jpg" },
+  { id: "spring", label: "Primavera", src: "/images/seasons/spring.jpg" },
+  { id: "summer", label: "Verão", src: "/images/seasons/summer.jpg" },
+  { id: "autumn", label: "Outono", src: "/images/seasons/autumn.jpg" },
+  { id: "winter", label: "Inverno", src: "/images/seasons/winter.jpg" },
+];
+
+const defaultWallpaperId = "xp2000";
+
+function readWallpaperDataUrl(file: File): Promise<string> {
+  return new Promise((resolveUrl, rejectUrl) => {
+    const reader = new FileReader();
+    reader.onerror = () => rejectUrl(new Error("Não foi possível ler a imagem selecionada."));
+    reader.onload = () => {
+      const rawUrl = typeof reader.result === "string" ? reader.result : "";
+      if (!rawUrl) {
+        rejectUrl(new Error("Arquivo de imagem inválido."));
+        return;
+      }
+
+      const image = new Image();
+      image.onerror = () => rejectUrl(new Error("O arquivo selecionado não é uma imagem válida."));
+      image.onload = () => {
+        const maxWidth = 1920;
+        const maxHeight = 1080;
+        const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
+        const width = Math.max(1, Math.round(image.width * scale));
+        const height = Math.max(1, Math.round(image.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext("2d");
+        if (!context) {
+          resolveUrl(rawUrl);
+          return;
+        }
+        context.drawImage(image, 0, 0, width, height);
+        resolveUrl(canvas.toDataURL("image/jpeg", 0.86));
+      };
+      image.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 function SantaHat({ className = "santa-hat" }: { className?: string }) {
   return (
@@ -214,6 +267,21 @@ function App() {
   const [theme, setTheme] = useState<Theme>(() =>
     window.localStorage.getItem("trb-theme") === "dark" ? "dark" : "light",
   );
+  const [customWallpaper, setCustomWallpaper] = useState<string>(() =>
+    window.localStorage.getItem("trb-custom-wallpaper") ?? "",
+  );
+  const [wallpaperId, setWallpaperId] = useState<string>(() => {
+    const saved = window.localStorage.getItem("trb-wallpaper");
+    if (saved === "custom" && window.localStorage.getItem("trb-custom-wallpaper")) {
+      return "custom";
+    }
+    if (saved && wallpaperPresets.some((preset) => preset.id === saved)) {
+      return saved;
+    }
+    return defaultWallpaperId;
+  });
+  const [showWallpaperPicker, setShowWallpaperPicker] = useState(false);
+  const [wallpaperError, setWallpaperError] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [yearFilter, setYearFilter] = useState("all");
   const [numberFilter, setNumberFilter] = useState("");
@@ -292,15 +360,64 @@ function App() {
   }, [theme]);
 
   useEffect(() => {
-    if (!viewingDetalhamento) return;
+    if (!viewingDetalhamento && !showWallpaperPicker) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setViewingDetalhamento(null);
+        setShowWallpaperPicker(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [viewingDetalhamento]);
+  }, [showWallpaperPicker, viewingDetalhamento]);
+
+  const activeWallpaperSrc = useMemo(() => {
+    if (wallpaperId === "custom" && customWallpaper) {
+      return customWallpaper;
+    }
+    return (
+      wallpaperPresets.find((preset) => preset.id === wallpaperId)?.src ??
+      wallpaperPresets[0].src
+    );
+  }, [customWallpaper, wallpaperId]);
+
+  function selectWallpaper(id: string) {
+    setWallpaperError("");
+    setWallpaperId(id);
+    window.localStorage.setItem("trb-wallpaper", id);
+  }
+
+  async function handleWallpaperUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    setWallpaperError("");
+    if (!file.type.startsWith("image/")) {
+      setWallpaperError("Selecione um arquivo de imagem (JPG, PNG, WebP...).");
+      return;
+    }
+
+    try {
+      const dataUrl = await readWallpaperDataUrl(file);
+      window.localStorage.setItem("trb-custom-wallpaper", dataUrl);
+      window.localStorage.setItem("trb-wallpaper", "custom");
+      setCustomWallpaper(dataUrl);
+      setWallpaperId("custom");
+    } catch (cause) {
+      setWallpaperError(
+        cause instanceof Error
+          ? cause.message
+          : "Não foi possível salvar a imagem (tente um arquivo menor).",
+      );
+    }
+  }
+
+  function clearCustomWallpaper() {
+    window.localStorage.removeItem("trb-custom-wallpaper");
+    setCustomWallpaper("");
+    selectWallpaper(defaultWallpaperId);
+  }
 
   const years = useMemo(
     () =>
@@ -329,10 +446,17 @@ function App() {
   const filteredRecords = useMemo(() => {
     const numberSearch = numberFilter.trim().toLocaleLowerCase("pt-BR");
     const prefeituraSearch = prefeituraFilter.trim().toLocaleLowerCase("pt-BR");
+    const dateFilterTrimmed = registeredAtFilter.trim();
+    const dateFilterIso = toIsoDate(dateFilterTrimmed);
     return data.records
       .filter((record) => {
         const year = record.processNumber.split("/")[1];
         const prefeitura = record.prefeitura?.toLocaleLowerCase("pt-BR") ?? "";
+        const matchesDate =
+          !dateFilterTrimmed ||
+          (dateFilterIso
+            ? record.registeredAt === dateFilterIso
+            : formatDate(record.registeredAt).startsWith(dateFilterTrimmed));
         return (
           (yearFilter === "all" || year === yearFilter) &&
           (!numberSearch ||
@@ -342,7 +466,7 @@ function App() {
             (destinationFilter === "pending"
               ? !record.destinationId
               : record.destinationId === destinationFilter)) &&
-          (!registeredAtFilter || record.registeredAt === registeredAtFilter) &&
+          matchesDate &&
           (periodFilter === "all" ||
             (record.registeredTime !== undefined &&
               (periodFilter === "morning"
@@ -364,19 +488,26 @@ function App() {
     yearFilter,
   ]);
 
+  const messageStartIso = toIsoDate(messageStartDate.trim());
+  const messageEndIso = toIsoDate(messageEndDate.trim());
+  const invalidMessageDateInput = Boolean(
+    (messageStartDate.trim() && !messageStartIso) ||
+    (messageEndDate.trim() && !messageEndIso),
+  );
+
   const messageRecords = useMemo(
     () =>
       data.records
         .filter(
           (record) =>
-            (!messageStartDate || record.registeredAt >= messageStartDate) &&
-            (!messageEndDate || record.registeredAt <= messageEndDate),
+            (!messageStartIso || record.registeredAt >= messageStartIso) &&
+            (!messageEndIso || record.registeredAt <= messageEndIso),
         )
         .sort((left, right) =>
           right.registeredAt.localeCompare(left.registeredAt) ||
           (right.registeredTime ?? "").localeCompare(left.registeredTime ?? ""),
         ),
-    [data.records, messageEndDate, messageStartDate],
+    [data.records, messageEndIso, messageStartIso],
   );
 
   const exportMessage = useMemo(
@@ -403,7 +534,7 @@ function App() {
   }, [exportMessage]);
 
   const invalidMessageDateRange = Boolean(
-    messageStartDate && messageEndDate && messageStartDate > messageEndDate,
+    messageStartIso && messageEndIso && messageStartIso > messageEndIso,
   );
 
   async function copyExportMessage() {
@@ -798,9 +929,9 @@ function App() {
       <div className="app-shell" data-season={season}>
         <div className="seasonal-scene" aria-hidden="true">
           <img
-            key={season}
+            key={activeWallpaperSrc}
             className="seasonal-landscape"
-            src={`/images/seasons/${season}.jpg`}
+            src={activeWallpaperSrc}
             alt=""
           />
           {seasonalParticles.map((particle) => (
@@ -819,9 +950,9 @@ function App() {
       <div className="app-shell" data-season={season}>
         <div className="seasonal-scene" aria-hidden="true">
           <img
-            key={season}
+            key={activeWallpaperSrc}
             className="seasonal-landscape"
-            src={`/images/seasons/${season}.jpg`}
+            src={activeWallpaperSrc}
             alt=""
           />
           {seasonalParticles.map((particle) => (
@@ -875,9 +1006,9 @@ function App() {
     <div className="app-shell" data-season={season}>
       <div className="seasonal-scene" aria-hidden="true">
         <img
-          key={season}
+          key={activeWallpaperSrc}
           className="seasonal-landscape"
-          src={`/images/seasons/${season}.jpg`}
+          src={activeWallpaperSrc}
           alt=""
         />
         {seasonalParticles.map((particle) => (
@@ -918,6 +1049,18 @@ function App() {
               second: "2-digit",
             })}
           </time>
+          <button
+            type="button"
+            className="theme-toggle"
+            onClick={() => {
+              setWallpaperError("");
+              setShowWallpaperPicker(true);
+            }}
+            aria-label="Escolher imagem de plano de fundo"
+          >
+            <span aria-hidden="true">🖼</span>
+            <span>Fundo</span>
+          </button>
           <button
             type="button"
             className="theme-toggle"
@@ -1406,30 +1549,41 @@ function App() {
               </div>
               <div className="message-date-filters">
                 <label className="message-date-control">
-                  <span>De</span>
+                  <span>De (DD/MM/AAAA)</span>
                   <input
-                    type="date"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={10}
+                    placeholder="DD/MM/AAAA"
                     aria-label="Data inicial de cadastro"
                     value={messageStartDate}
                     onChange={(event) => {
-                      setMessageStartDate(event.target.value);
+                      setMessageStartDate(formatDateInput(event.target.value));
                       setShowExportMessage(false);
                     }}
                   />
                 </label>
                 <label className="message-date-control">
-                  <span>Até</span>
+                  <span>Até (DD/MM/AAAA)</span>
                   <input
-                    type="date"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={10}
+                    placeholder="DD/MM/AAAA"
                     aria-label="Data final de cadastro"
                     value={messageEndDate}
                     onChange={(event) => {
-                      setMessageEndDate(event.target.value);
+                      setMessageEndDate(formatDateInput(event.target.value));
                       setShowExportMessage(false);
                     }}
                   />
                 </label>
               </div>
+              {invalidMessageDateInput && (
+                <p className="message-filter-error" role="alert">
+                  Informe as datas completas no formato DD/MM/AAAA.
+                </p>
+              )}
               {invalidMessageDateRange && (
                 <p className="message-filter-error" role="alert">
                   A data inicial deve ser anterior ou igual à data final.
@@ -1442,7 +1596,7 @@ function App() {
                   setShowExportMessage(true);
                   setCopyStatus("");
                 }}
-                disabled={loading || invalidMessageDateRange}
+                disabled={loading || invalidMessageDateInput || invalidMessageDateRange}
               >
                 Gerar mensagem
               </button>
@@ -1605,10 +1759,15 @@ function App() {
                   <label className="year-control date-control">
                     <span>Data</span>
                     <input
-                      type="date"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={10}
+                      placeholder="DD/MM/AAAA"
                       aria-label="Filtrar por data de cadastro"
                       value={registeredAtFilter}
-                      onChange={(event) => setRegisteredAtFilter(event.target.value)}
+                      onChange={(event) =>
+                        setRegisteredAtFilter(formatDateInput(event.target.value))
+                      }
                     />
                   </label>
                   <label className="year-control period-filter">
@@ -1814,6 +1973,84 @@ function App() {
               <pre className="detalhamento-modal-body">
                 {viewingDetalhamento.detalhamento}
               </pre>
+            </div>
+          </div>,
+          document.body,
+        )}
+      {showWallpaperPicker &&
+        createPortal(
+          <div
+            className="detalhamento-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Escolher plano de fundo"
+            onClick={() => setShowWallpaperPicker(false)}
+          >
+            <div
+              className="detalhamento-modal wallpaper-modal"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="detalhamento-modal-header">
+                <div>
+                  <p className="eyebrow">PERSONALIZAÇÃO</p>
+                  <h3>Plano de fundo</h3>
+                </div>
+                <button
+                  type="button"
+                  className="clear-filters"
+                  onClick={() => setShowWallpaperPicker(false)}
+                >
+                  Fechar
+                </button>
+              </div>
+              {wallpaperError && (
+                <div className="alert" role="alert">
+                  <span>{wallpaperError}</span>
+                </div>
+              )}
+              <div className="wallpaper-grid">
+                {wallpaperPresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`wallpaper-option${wallpaperId === preset.id ? " active" : ""}`}
+                    onClick={() => selectWallpaper(preset.id)}
+                  >
+                    <img src={preset.src} alt="" />
+                    <span>{preset.label}</span>
+                  </button>
+                ))}
+                {customWallpaper && (
+                  <button
+                    type="button"
+                    className={`wallpaper-option${wallpaperId === "custom" ? " active" : ""}`}
+                    onClick={() => selectWallpaper("custom")}
+                  >
+                    <img src={customWallpaper} alt="" />
+                    <span>Minha imagem</span>
+                  </button>
+                )}
+              </div>
+              <div className="wallpaper-actions">
+                <label className="primary-button wallpaper-upload-button">
+                  <span>Enviar imagem do computador</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(event) => void handleWallpaperUpload(event)}
+                  />
+                </label>
+                {customWallpaper && (
+                  <button
+                    type="button"
+                    className="cancel-button"
+                    onClick={clearCustomWallpaper}
+                  >
+                    Remover imagem enviada
+                  </button>
+                )}
+              </div>
             </div>
           </div>,
           document.body,
