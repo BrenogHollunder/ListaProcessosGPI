@@ -1,0 +1,10 @@
+node_modules/
+dist/
+server-dist/
+*.tmp
+data.json
+.env
+.env.*
+*.env
+!.env.example
+debug.log

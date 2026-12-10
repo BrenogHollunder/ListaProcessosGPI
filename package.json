@@ -1,0 +1,29 @@
+{
+  "name": "gerenciador-processos-tributario",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently \"tsx watch server/index.ts\" \"vite --host 127.0.0.1\"",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.server.json && vite build",
+    "start": "node server-dist/index.js",
+    "test": "tsc -p tsconfig.test.json && tsx --test tests/server-api.test.ts",
+    "preview": "concurrently \"tsx server/index.ts\" \"vite preview --host 127.0.0.1\""
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "latest",
+    "firebase-admin": "^14.5.1",
+    "playwright": "^1.65.1",
+    "react": "latest",
+    "react-dom": "latest",
+    "vite": "latest"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "concurrently": "latest",
+    "tsx": "latest",
+    "typescript": "latest"
+  }
+}
